@@ -1,0 +1,11 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+.gateway/
+.env
+.env.*
+pair-key
+.DS_Store
+node_modules/
+__pycache__/

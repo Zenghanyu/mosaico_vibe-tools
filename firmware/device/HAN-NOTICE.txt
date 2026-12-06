@@ -1,0 +1,26 @@
+Reply Han 16 (han.bin) is a subset of GNU Unifont 17.0.03. It is distributed
+under the SIL Open Font License 1.1; see the accompanying HAN-OFL.txt.
+
+Original font copyright notice (Unifont 17.0.03 BDF):
+Copyright (C) 1998-2025 Roman Czyborra, Paul Hardy, Qianqian Fang, Andrew
+Miller, Johnnie Weaver, David Corbett, Ælla Chiana Moskopp, Rebecca
+Bettencourt, Minseo Lee, Ho-Seok Ee, et al. License: SIL Open Font License
+version 1.1 and GPLv2+: GNU GPL version 2 or later <http://gnu.org/licenses/gpl.html>
+with the GNU Font Embedding Exception.
+
+Modifications: extract GB2312 level-one Han plus U+3000..303F and U+FF01..FF60;
+sort codepoints, center halfwidth glyphs, store 16x16 one-bit cells.
+The OFL covers this font, not the application. Preserve this notice and
+HAN-OFL.txt when redistributing the font or firmware containing it.
+
+Reproduction (from the project root; neither command is needed to build):
+  curl -fLO https://unifoundry.com/pub/unifont/unifont-17.0.03/font-builds/unifont-17.0.03.hex.gz
+  python3 firmware/fonts/make-han.py unifont-17.0.03.hex.gz han.bin
+SHA-256 of the resulting han.bin:
+  7f655c6bf0f2e92a3458c519c3ca3746b613462d279aca7947e0091c3cf18f06
+
+The application also uses LVGL 9.5.0's built-in 16 px Source Han Sans SC
+subset for ASCII and additional characters. LVGL is MIT-licensed; upstream
+Source Han Sans is Copyright 2014-2024 Adobe (http://www.adobe.com/),
+with Reserved Font Name 'Source', licensed under the SIL OFL 1.1.
+https://github.com/adobe-fonts/source-han-sans/blob/release/LICENSE.txt

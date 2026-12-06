@@ -1,0 +1,10 @@
+# Check the physical Vibe Mode activation limit, not just the project's OTA slot.
+if(NOT EXISTS "${IMAGE}")
+    message(FATAL_ERROR "Application image not found: ${IMAGE}")
+endif()
+file(SIZE "${IMAGE}" actual)
+set(limit 2031616)
+if(actual LESS 1 OR actual GREATER limit)
+    message(FATAL_ERROR "Image ${actual} bytes outside physical activation limit (1..${limit}); do not install")
+endif()
+message(STATUS "Application image ${actual}/${limit} bytes")

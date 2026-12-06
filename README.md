@@ -1,0 +1,34 @@
+# Mosaico Vibe Tools：在触屏上回复 OMP
+
+在 ESP-Mosaico 上查看 OMP 当前的单选问题。点选的是原会话的表单选项，不向终端模拟键盘输入，也不批准命令。第一版针对 1 台 Mac、1 个会话、1 块板；不是终端镜像。
+
+## 如何连接
+
+1. 先安装本仓库的 Mosaico 应用。出厂的 Vibe Mode 负责维护，不能直接显示 OMP 提问。请保留其分区；不要整板擦除或覆盖设备身份。板端源代码见 `firmware/`。
+2. **推荐 USB。** 保持数据线连接，在开发工作区运行 `python3 mosaico.py iris run --project projects/omp_reply` 并保留该进程。用 `python3 mosaico.py iris device-status --project projects/omp_reply --json` 获取本次握手确认的设备 ID。在启动 OMP 的终端导出 `MOSAICO_WORKSPACE`（工作区绝对路径）和 `MOSAICO_DEVICE_ID`（上述 ID）；如系统 Python 低于 3.10，另设 `MOSAICO_PYTHON` 为对应解释器绝对路径。USB 不要求切换 Mac 的互联网连接，不读写串口控制台。
+3. 可选 Wi-Fi：不设 `MOSAICO_WORKSPACE`，加入板上 `OMP-Mosaico` 热点并运行 `python3 scripts/pair.py`，输入屏上密码。重启后重新配对。热点不提供互联网；使用云模型时需第二条上网链路。
+4. 使用 OMP 的 `--extension` 参数加载本仓库 `host/extension.ts`。从待开发项目的目录运行 `omp --extension /absolute/path/to/mosaico_vibe-tools/host/extension.ts`，保留原项目上下文。已打开且没加载扩展的旧会话不会被接管。
+5. 让 OMP 用 `ask` 提一个简短的单选问题，例如“下一步做界面还是测试？”。在板上选择，然后在原会话查看结果。长文本、复杂表单、命令确认仍在 Mac 上处理。也可以直接在 Mac 上回答。
+
+USB 快捷启动：在你要开发的项目目录，用 Python 3.10+ 运行 `python3 /path/to/mosaico_vibe-tools/scripts/omp-usb.py /path/to/esp-mosaico-vibe`。启动器检查连接的板子确实运行 `omp_reply`，再载入扩展；不会刷机或修改全局 OMP 配置。
+
+## 构建板端应用
+
+使用 [esp-mosaico-vibe 工作区版本 1872fd8](https://github.com/esp-mosaico/esp-mosaico-vibe/tree/1872fd88c01d7807556d01fd2a19864e40a307c9) 以及其固定的 utils 和 BSP。在工作区激活其指定的 ESP-IDF `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe` 环境后运行：
+
+```sh
+git submodule update --init submodule/esp-mosaico-utils submodule/esp-mosaico-bsp
+python3 mosaico.py project init omp_reply
+python3 /path/to/mosaico_vibe-tools/scripts/install-firmware.py projects/omp_reply
+runner=submodule/esp-mosaico-utils/mosaico-tools/skills/idf-low-noise-build/scripts/idf_low_noise_build.py
+python3 "$runner" --project projects/omp_reply doctor
+python3 "$runner" --project projects/omp_reply build
+```
+
+安装前检查 `iris status --all`、`iris list --details` 和 `iris device-status`，确认所有权、设备 ID 与维护模式，保留诊断数据。按工作区规则对已确认的板子执行 `python3 mosaico.py iris system-update --project projects/omp_reply --device-id <ID>`。这会替换应用；如果要求恢复或擦除数据，不要自动继续。真机验收：在加载扩展的 OMP 中输入 `/mosaico-test`，只点板上的选项，确认原会话显示对应答案。此命令使用一次正常模型交互。
+
+## 连接边界
+
+仅限自己的板上 WPA2 热点。**不要把设备 HTTP 接口映射到局域网或公网。** 配对证明防止误把问题发给普通路由器，不替代 TLS；持有热点密码的人应视作受信任。问题不应含密钥或其他不适合旁人看到的信息。题目与回复按随机 ID 匹配；离线、无效索引或旧题目不会产生默认的板端答案。
+
+Mac 测试（Bun）：`bun test host/`。网络测试使用回环地址，不需要设备和模型额度；这不等于真机触屏验收。

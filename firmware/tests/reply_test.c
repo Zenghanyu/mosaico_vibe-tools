@@ -165,7 +165,7 @@ static void working_flows(void)
     assert(activity_put(&a, other, sizeof(other)-1, 5000) == 200);
     const char *bad[] = {A " working", A " working ", A " Working x", A "  idle x",
                          A " working \xc0\x80", A " idle \xed\xa0\x80", A " working \xe4\xb8",
-                         A " working abc\n", A " working 123456789012345678901234567890123"};
+                         A " working abc\n", A " working 123456789012345678901234567890123456789012345678901234567"};
     for (size_t i=0; i<sizeof(bad)/sizeof(*bad); ++i)
         assert(activity_put(&a, bad[i], strlen(bad[i]), 15500) == 400);
     assert(activity_put(&a, start, sizeof(start), 15500) == 400); /* embedded/trailing NUL */
@@ -185,10 +185,31 @@ static void working_flows(void)
     assert(activity_put(&a, cmd, sizeof(cmd)-1, 20100) == 200 && a.count == FLOW_MAX);
 }
 
+static void completion_notices(void)
+{
+    activity_t a = {0};
+    const char first[] = A " working 甲", second[] = B " working 乙";
+    const char done_a[] = A " done 甲", done_b[] = B " done 乙";
+    const char cancel_b[] = B " idle 乙";
+    assert(activity_put(&a, done_a, sizeof(done_a)-1, 100) == 200 && !a.completed_count);
+    assert(activity_put(&a, first, sizeof(first)-1, 110) == 200);
+    assert(activity_put(&a, second, sizeof(second)-1, 120) == 200);
+    assert(activity_put(&a, cancel_b, sizeof(cancel_b)-1, 130) == 200 && !a.completed_count);
+    assert(activity_put(&a, second, sizeof(second)-1, 140) == 200);
+    assert(activity_put(&a, done_a, sizeof(done_a)-1, 150) == 200 && a.count == 1);
+    assert(activity_put(&a, done_a, sizeof(done_a)-1, 160) == 200 && a.completed_count == 1);
+    assert(activity_put(&a, done_b, sizeof(done_b)-1, 170) == 200 && a.count == 0);
+    assert(!activity_tick_completion(&a, 10000, false) && a.completed_count == 2 && !a.completion_until);
+    assert(!activity_tick_completion(&a, 11000, true) && !strcmp(a.completions[0].label, "甲"));
+    assert(!activity_tick_completion(&a, 14999, true));
+    assert(activity_tick_completion(&a, 15000, true) && !strcmp(a.completions[0].label, "乙"));
+    assert(activity_tick_completion(&a, 19000, true) && !a.completed_count);
+}
+
 int main(void)
 {
     wire(); lifecycle(); competition(); independent_leases();
-    working_flows();
-    puts("PASS: question decoding, bounded FIFO, cancellation, independent leases and touch lifecycle");
+    working_flows(); completion_notices();
+    puts("PASS: question FIFO, cancellation, independent leases, touch and completion notices");
     return 0;
 }

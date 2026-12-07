@@ -58,9 +58,9 @@ async def exercise(cmd, cwd, env, simulated_board):
                     while line := await proc.stderr.readline():
                         if line.startswith(b'probe-activity:'):
                             states.append(line.strip().split(b':', 1)[1])
-                            if states[-1] == b'idle':
+                            if states[-1] == b'done':
                                 break
-                    assert states[-1:] == [b'idle'] and set(states[:-1]) == {b'working'}, states
+                    assert states[-1:] == [b'done'] and set(states[:-1]) == {b'working'}, states
                 return
             elif (kind == 'prompt_result' and event.get('status') != 'completed') or event.get('success') is False:
                 raise RuntimeError(f'No successful ask: {event}')

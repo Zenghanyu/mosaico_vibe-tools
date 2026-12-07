@@ -12,6 +12,8 @@
 
 extern const lv_font_t reply_han_font;
 static const lv_font_t *const body_font = &reply_han_font;
+#define TOPIC_MARKER "ESP："  /* Wire envelope; not part of the visible title. */
+static const char fallback_topic[] = "处理任务";
 uint64_t reply_now_ms(void) { return esp_timer_get_time() / 1000; }
 
 /* Only the displayed front generation owns consent, even between UI ticks. */
@@ -35,12 +37,22 @@ static bool displayable(const char *s)
     }
     return true;
 }
+/* The optional host label is separate from the actual question on screen. */
+static const char *topic_end(const char *title)
+{
+    if (strncmp(title, "[" TOPIC_MARKER, sizeof("[" TOPIC_MARKER) - 1)) return NULL;
+    const char *end = strstr(title, "] ");
+    return end && end-title >= (ptrdiff_t)sizeof("[" TOPIC_MARKER) &&
+           end-title-1 <= FLOW_LABEL_BYTES && end[2] ? end : NULL;
+}
+
 int device_put(reply_device_t *dev, const char *body, size_t len)
 {
     reply_prompt_t p;
     if (!reply_parse(body, len, &p)) return 400;
     if (!bsp_display_lock(500)) return 503;
-    bool ok = displayable(p.title);
+    const char *end = topic_end(p.title);
+    bool ok = displayable(end ? end+2 : p.title);
     for (unsigned i = 0; ok && i < p.count; ++i) ok = displayable(p.options[i]);
     uint64_t before = dev->state.version;
     int status = ok ? reply_put(&dev->state, &p, reply_now_ms()) : 422;
@@ -103,17 +115,14 @@ static void choose(lv_event_t *e)
 /* All widget handles are owned by one active screen, under the BSP lock.
  * Only draw() replaces controls; heartbeats, queue count and animation are
  * in-place updates and cannot cancel a press or reset question scroll. */
-typedef enum { IDLE, WORK, ASK, DONE, WIFI } scene_t;
+typedef enum { IDLE, WORK, ASK, DONE, COMPLETE, WIFI } scene_t;
 static scene_t scene;
 enum { INK = 0x493c38, MUTED = 0x645e54, AMBER = 0x975125, WIDTH = 416,
-       TAP_MS = 650, LATE_MS = 10000, PAGE_MS = 4000 };
+       TAP_MS = 650, LATE_MS = 10000, PAGE_MS = 2000, TOPIC_PREVIEW_CHARS = 12 };
 static const lv_font_t *const small = &lv_font_source_han_sans_sc_16_cjk;
 static lv_obj_t *heading, *count_label, *expiry_label;
-typedef struct {
-    lv_obj_t *group, *name, *suffix;
-    bool late;
-} worker_t;
-static worker_t workers[2];
+static lv_obj_t *work_topic;
+static bool shown_late;
 static lv_obj_t *work_cat;
 static int work_pose;
 static unsigned shown_active, shown_queue, shown_list, shown_page;
@@ -214,21 +223,11 @@ static void toggle_camera(lv_event_t *e)
 }
 #endif
 
-/* The host decorates names as project-<six launch UUID hex digits>. Keep the
- * identity in a separate line so truncating the project never hides it. */
-static bool split_name(char *name, const char **tag)
-{
-    size_t n = strlen(name);
-    if (n <= 7 || name[n-7] != '-' || strspn(name+n-6, "0123456789abcdefABCDEF") != 6) return false;
-    name[n-7] = 0;
-    *tag = name+n-6;
-    return true;
-}
 static void counts(const reply_device_t *d)
 {
     shown_active = d->activity.count;
     shown_queue = reply_pending_count(&d->state);
-    if (scene == IDLE || scene == WORK) lv_label_set_text_fmt(count_label, "%u", shown_active);
+    if (scene == IDLE || scene == WORK || scene == COMPLETE) lv_label_set_text_fmt(count_label, "%u", shown_active);
     else if (scene == ASK || scene == DONE) {
         if (shown_queue) lv_label_set_text_fmt(count_label, "+%u", shown_queue);
         else lv_label_set_text_static(count_label, "");
@@ -239,17 +238,27 @@ static void draw_workers(lv_obj_t *screen)
     work_pose = CAT_WORK;
     work_cat = cat(screen, work_pose, 216);
     lv_obj_align(work_cat, LV_ALIGN_CENTER, 0, -20);
-    for (unsigned j = 0; j < 2; ++j) {
-        worker_t *w = &workers[j];
-        w->group = box(screen, 0, 332, 200, 72);
-        w->name = line(w->group, "", 0, 0, 200, body_font);
-        w->suffix = line(w->group, "", 0, 44, 200, small);
-        lv_obj_set_style_text_align(w->group, LV_TEXT_ALIGN_CENTER, 0);
-    }
+    work_topic = line(screen, "", 32, 348, WIDTH, body_font);
+    lv_obj_set_style_text_align(work_topic, LV_TEXT_ALIGN_CENTER, 0);
 }
+static void set_topic_preview(lv_obj_t *label, const char *wire_label)
+{
+    const size_t marker_bytes = sizeof(TOPIC_MARKER)-1;
+    if (strncmp(wire_label, TOPIC_MARKER, marker_bytes) || !wire_label[marker_bytes]) {
+        lv_label_set_text_static(label, fallback_topic);
+        return;
+    }
+    const char *topic = wire_label + marker_bytes, *end = topic;
+    for (unsigned i = 0; i < TOPIC_PREVIEW_CHARS && *end; ++i) reply_next_char(&end);
+    char preview[FLOW_LABEL_BYTES + sizeof("...")];
+    memcpy(preview, topic, end-topic);
+    strcpy(preview + (end-topic), *end ? "..." : "");
+    lv_label_set_text(label, displayable(preview) ? preview : fallback_topic);
+}
+
 static void update_workers(const activity_t *a, uint64_t now, bool first)
 {
-    unsigned page = ((now-page_since) / PAGE_MS) % ((a->count+1)/2);
+    unsigned page = ((now-page_since) / PAGE_MS) % a->count;
     bool changed = first || shown_page != page || shown_list != a->revision;
     shown_page = page;
     shown_list = a->revision;
@@ -261,37 +270,12 @@ static void update_workers(const activity_t *a, uint64_t now, bool first)
         work_pose = pose;
         lv_image_set_src(work_cat, cat_bitmap(pose, 216));
     }
-    for (unsigned j = 0; j < 2; ++j) {
-        worker_t *w = &workers[j];
-        unsigned i = 2*page+j;
-        if (i >= a->count) {
-            if (changed) lv_obj_add_flag(w->group, LV_OBJ_FLAG_HIDDEN);
-            continue;
-        }
-        const flow_t *f = &a->flows[i];
-        uint64_t age = now-f->seen;
-        if (!changed && w->late == (age >= LATE_MS)) continue;
-        w->late = age >= LATE_MS;
-        char name[sizeof(f->label)];
-        strcpy(name, f->label);
-        const char *tag = f->id;
-        if (split_name(name, &tag) && strncmp(tag, f->id, 6)) {
-            strcpy(name, f->label); /* Unadorned third-party name ending in hex. */
-            tag = f->id;
-        }
-        lv_obj_remove_flag(w->group, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_x(w->group, (2*page+1 == a->count) ? 140 : 32+216*j);
-        lv_label_set_text(w->name, name);
-        char id[20];
-        snprintf(id, sizeof(id), "#%.6s", tag);
-        for (unsigned k = 0; k < a->count; ++k) {
-            if (k != i && !strncmp(f->id, a->flows[k].id, 6)) {
-                snprintf(id, sizeof(id), "#%.6s/%u", tag, i+1);
-                break;
-            }
-        }
-        lv_label_set_text_fmt(w->suffix, "%s%s", id, w->late ? "  ! 10s+" : "");
-        lv_obj_set_style_text_color(w->suffix, lv_color_hex(w->late ? AMBER : MUTED), 0);
+    const flow_t *f = &a->flows[page];
+    bool late = now-f->seen >= LATE_MS;
+    if (changed) set_topic_preview(work_topic, f->label);
+    if (changed || late != shown_late) {
+        shown_late = late;
+        lv_obj_set_style_text_color(work_topic, lv_color_hex(late ? AMBER : INK), 0);
     }
 }
 static bool fits(const char *s, int width)
@@ -305,12 +289,12 @@ static void draw_prompt(lv_obj_t *screen, lv_obj_t *header, reply_device_t *d, b
     const reply_prompt_t *p = &d->state.prompt;
     const char *title = p->title;
     char name[FLOW_LABEL_BYTES+1] = "";
-    const char *tag = NULL;
-    const char *end = *title == '[' ? strstr(title, "] ") : NULL;
-    if (end && end-title > 1 && end-title-1 <= FLOW_LABEL_BYTES && end[2]) {
-        memcpy(name, title+1, end-title-1);
-        if (split_name(name, &tag)) title = end+2;
-        else name[0] = 0; /* Not a host decoration: show the full literal question. */
+    const char *end = topic_end(title);
+    if (end) {
+        const char *topic = title + sizeof("[" TOPIC_MARKER) - 1;
+        memcpy(name, topic, end-topic);
+        if (!displayable(name)) strcpy(name, fallback_topic);
+        title = end+2;
     }
     char options[REPLY_MAX_OPTIONS][REPLY_OPTION_BYTES+8];
     bool binary = pending && p->count == 2;
@@ -326,10 +310,7 @@ static void draw_prompt(lv_obj_t *screen, lv_obj_t *header, reply_device_t *d, b
     if (name[0]) {
         int x = pending && !hero ? 62 : pending ? 82 : 110;
         if (pending && !hero) lv_obj_add_flag(heading, LV_OBJ_FLAG_HIDDEN);
-        line(header, name, x, 8, 320-x, body_font);
-        lv_obj_t *id = line(header, "", 320, 0, 96, small);
-        lv_label_set_text_fmt(id, "#%s", tag);
-        lv_obj_set_style_text_align(id, LV_TEXT_ALIGN_RIGHT, 0);
+        line(header, name, x, 8, WIDTH-42-x, body_font);
     } else if (pending && !hero) lv_obj_set_x(heading, 70);
 
     int bottom = 452;
@@ -376,6 +357,14 @@ static void draw_prompt(lv_obj_t *screen, lv_obj_t *header, reply_device_t *d, b
         }
     }
 }
+static scene_t next_scene(const reply_device_t *d)
+{
+    if (*d->state.prompt.id) return d->state.index < 0 ? ASK : DONE;
+    if (setup) return WIFI;
+    if (d->activity.completed_count) return COMPLETE;
+    return d->activity.count ? WORK : IDLE;
+}
+
 static void draw(reply_device_t *d)
 {
     lv_obj_t *screen = lv_screen_active();
@@ -392,18 +381,19 @@ static void draw(reply_device_t *d)
     const reply_prompt_t *p = &d->state.prompt;
     bool pending = *p->id && d->state.index < 0;
     if (*p->id) setup = false;
-    scene = pending ? ASK : *p->id ? DONE : setup ? WIFI : d->activity.count ? WORK : IDLE;
+    scene = next_scene(d);
     lv_obj_set_style_bg_color(screen, lv_color_hex(scene == WORK ? 0xe1eee1 :
-                              scene == ASK || scene == DONE ? 0xffe6c5 : 0xeee8f1), 0);
+                              scene == ASK || scene == DONE ? 0xffe6c5 :
+                              scene == COMPLETE ? 0xdcebea : 0xeee8f1), 0);
     lv_obj_t *header = box(screen, 32, 20, WIDTH, 68);
     const char *title = scene == WORK ? "开工" : scene == ASK ? "等你" : scene == DONE ? "已选择" :
-                        scene == WIFI ? "Wi-Fi" : "待命";
+                        scene == COMPLETE ? "完成" : scene == WIFI ? "Wi-Fi" : "待命";
     heading = line(header, title, 0, 8, 200, body_font);
     count_label = line(header, "", 350, scene == ASK || scene == DONE ? 28 : 8, 66,
                        scene == ASK || scene == DONE ? small : body_font);
     lv_obj_set_style_text_align(count_label, LV_TEXT_ALIGN_RIGHT, 0);
     counts(d);
-    reply_alert_update(pending, pending ? p->id : NULL);
+    reply_alert_update(pending ? p->id : NULL, scene == COMPLETE);
     if (*p->id) draw_prompt(screen, header, d, pending);
     else if (setup) {
         line(screen, REPLY_SSID, 42, 142, 396, body_font);
@@ -412,6 +402,11 @@ static void draw(reply_device_t *d)
         lv_obj_set_width(password, 396);
         lv_obj_set_pos(password, 42, 249);
         tool_button(screen, "Back", toggle_setup, d, 174, 408, 132);
+    } else if (scene == COMPLETE) {
+        lv_obj_align(cat(screen, CAT_IDLE, 252), LV_ALIGN_CENTER, 0, -20);
+        lv_obj_t *topic = line(screen, "", 32, 348, WIDTH, body_font);
+        set_topic_preview(topic, d->activity.completions[0].label);
+        lv_obj_set_style_text_align(topic, LV_TEXT_ALIGN_CENTER, 0);
     } else {
         page_since = reply_now_ms();
         if (scene == WORK) {
@@ -434,10 +429,12 @@ static void refresh(lv_timer_t *timer)
     activity_expire(&d->activity, now);
     bool timed_out = setup && now - setup_since >= 60000;
     if (timed_out) setup = false;
-    if (timed_out || d->state.version != d->shown_version || (!*d->shown_id && !setup &&
-        ((scene == WORK) != (d->activity.count != 0) || d->wireless_ready != shown_wireless))) {
+    bool advanced = activity_tick_completion(&d->activity, now, !*d->state.prompt.id && !setup);
+    if (timed_out || d->state.version != d->shown_version || scene != next_scene(d) ||
+        (scene == COMPLETE && advanced) || d->wireless_ready != shown_wireless) {
         draw(d);
     } else {
+        if (scene == WORK && shown_active != d->activity.count) page_since = now;
         if (shown_active != d->activity.count || shown_queue != reply_pending_count(&d->state)) counts(d);
         if (scene == WORK) update_workers(&d->activity, now, false);
     }
@@ -450,21 +447,24 @@ static void refresh(lv_timer_t *timer)
 #endif
 }
 
-/* Report only the displayed scene, counts and visible heartbeat pose. Never
+/* Report only displayed scene, counts, rotation position and heartbeat pose. Never
  * return label contents, IDs, Wi-Fi data or a client-selected property. */
 int device_surface(char *out, size_t cap)
 {
     if (!bsp_display_lock(500)) return snprintf(out, cap, "{\"status\":503}");
     const char *mode = scene == ASK ? "question" : scene == DONE ? "answered" :
+                       scene == COMPLETE ? "completed" :
                        (scene == WORK || (setup && shown_active)) ? "working" : "idle";
     bool tapping = scene == WORK && work_pose == CAT_TAP && lv_image_get_src(work_cat) != NULL;
     lv_font_glyph_dsc_t glyph;
     const lv_font_t *font = lv_obj_get_style_text_font(heading, LV_PART_MAIN);
     int px = lv_font_get_glyph_dsc(font, &glyph, 0x4e2d, 0) ? glyph.box_h : 0;
     int n = snprintf(out, cap, "{\"status\":200,\"screen\":\"%s\",\"active\":%u,\"queue\":%u,"
-                     "\"font_px\":%d,\"phase\":%d,\"setup\":%s,\"alert_light\":\"%s\",\"alert_audio\":\"%s\"}",
-                     mode, shown_active, shown_queue, px, (int)tapping,
-                     setup ? "true" : "false", reply_alert_light_backend(), reply_alert_audio_backend());
+                     "\"page\":%u,\"font_px\":%d,\"phase\":%d,\"setup\":%s,\"alert_light\":\"%s\","
+                     "\"light_on\":%s,\"alert_audio\":\"%s\"}",
+                     mode, shown_active, shown_queue, scene == WORK ? shown_page : 0, px, (int)tapping,
+                     setup ? "true" : "false", reply_alert_light_backend(),
+                     reply_alert_light_on() ? "true" : "false", reply_alert_audio_backend());
     bsp_display_unlock();
     return n;
 }

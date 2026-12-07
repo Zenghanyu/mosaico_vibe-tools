@@ -152,6 +152,21 @@ void activity_expire(activity_t *a, uint64_t now)
     for (unsigned i = a->count; i-- > 0;)
         if (now - a->flows[i].seen >= REPLY_LEASE_MS) remove_flow(a, i);
 }
+bool activity_tick_completion(activity_t *a, uint64_t now, bool can_display)
+{
+    bool changed = false;
+    while (a->completed_count && (now - a->completions[0].seen >= 60000 ||
+                                  (a->completion_until && now >= a->completion_until))) {
+        --a->completed_count;
+        memmove(a->completions, a->completions+1, a->completed_count*sizeof(completion_t));
+        a->completion_until = 0;
+        changed = true;
+    }
+    if (!can_display) a->completion_until = 0;
+    else if (a->completed_count && !a->completion_until) a->completion_until = now + 4000;
+    return changed;
+}
+
 int activity_put(activity_t *a, const char *data, size_t n, uint64_t now)
 {
     if (n < 43 || n > FLOW_BODY_BYTES || data[36] != ' ') return 400;
@@ -159,7 +174,8 @@ int activity_put(activity_t *a, const char *data, size_t n, uint64_t now)
     memcpy(id, data, 36); id[36] = 0;
     if (!reply_uuid(id)) return 400;
     bool working = n >= 46 && !memcmp(data + 37, "working ", 8);
-    if (!working && memcmp(data + 37, "idle ", 5)) return 400;
+    bool done = !memcmp(data + 37, "done ", 5);
+    if (!working && !done && memcmp(data + 37, "idle ", 5)) return 400;
     const char *name = data + (working ? 45 : 42);
     size_t bytes = data + n - name;
     if (!bytes || bytes > FLOW_LABEL_BYTES) return 400;
@@ -172,7 +188,15 @@ int activity_put(activity_t *a, const char *data, size_t n, uint64_t now)
     unsigned i = 0;
     while (i < a->count && strcmp(a->flows[i].id, id)) ++i;
     if (!working) {
-        if (i < a->count) remove_flow(a, i);
+        if (i < a->count) {
+            if (done && a->completed_count < FLOW_MAX) {
+                completion_t *item = &a->completions[a->completed_count++];
+                memcpy(item->label, name, bytes);
+                item->label[bytes] = 0;
+                item->seen = now;
+            }
+            remove_flow(a, i);
+        }
         return 200;
     }
     if (i == FLOW_MAX) return 409;

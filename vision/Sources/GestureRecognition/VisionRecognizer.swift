@@ -87,21 +87,36 @@ private func facePose(_ face: VNFaceObservation, handler: VNImageRequestHandler)
 
 public struct VisionRecognizer {
     private let mode: Mode
-    private var finger = FingerDecision(), head = HeadDecision()
-    public init(mode: Mode) { self.mode = mode }
+    private var finger = FingerDecision(), head = HeadDecision(), palmScroll = PalmScroll()
+    private let hands = VNDetectHumanHandPoseRequest()
+    private let diagnostics = ProcessInfo.processInfo.environment["MOSAICO_GESTURE_DIAG"] == "1"
+    public init(mode: Mode) {
+        self.mode = mode
+        hands.maximumHandCount = 2
+    }
 
     public mutating func process(_ jpeg: Data, at now: Double) throws -> Event? {
         let image = try decodeJPEG(jpeg)
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
+        try handler.perform([hands])
+        let hand = try singleHand(hands.results ?? []) { try classifyHand($0, image) }
+        let scroll = palmScroll.step(hand, at: now)
+        if palmScroll.isTracking {
+            _ = finger.step(.multiple, at: now)
+            _ = head.step(nil, at: now)
+            return scroll
+        }
         switch mode {
         case .choices:
-            let request = VNDetectHumanHandPoseRequest()
-            request.maximumHandCount = 2
-            try handler.perform([request])
-            let hand = try singleHand(request.results ?? []) { try classifyHand($0, image) }
-            if ProcessInfo.processInfo.environment["MOSAICO_GESTURE_DIAG"] == "1" {
+            if diagnostics {
                 let state: String
-                switch hand { case .absent: state = "no_hand"; case .multiple: state = "multiple"; case .unknown: state = "ambiguous"; case .count(let n): state = "count_\(n)" }
+                switch hand {
+                case .absent: state = "no_hand"
+                case .multiple: state = "multiple"
+                case .unknown: state = "ambiguous"
+                case .count(let n): state = "count_\(n)"
+                case .openPalm: state = "open_palm"
+                }
                 FileHandle.standardError.write(Data("gesture: \(state)\n".utf8))
             }
             return finger.step(hand, at: now)

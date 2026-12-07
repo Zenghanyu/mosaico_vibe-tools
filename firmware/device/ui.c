@@ -109,6 +109,7 @@ enum { INK = 0x493c38, MUTED = 0x645e54, AMBER = 0x975125, WIDTH = 416,
        TAP_MS = 650, LATE_MS = 10000, PAGE_MS = 4000 };
 static const lv_font_t *const small = &lv_font_source_han_sans_sc_16_cjk;
 static lv_obj_t *heading, *count_label, *expiry_label;
+static lv_obj_t *question_viewport;
 typedef struct {
     lv_obj_t *group, *name, *suffix;
     bool late;
@@ -300,6 +301,21 @@ static bool fits(const char *s, int width)
     lv_text_get_size(&size, s, body_font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     return size.x <= width && size.y <= body_font->line_height;
 }
+
+int device_scroll_question(bool down)
+{
+    lv_obj_t *body = question_viewport;
+    if (!body) return -1;
+    lv_obj_update_layout(body);
+    int y = lv_obj_get_scroll_y(body);
+    if (lv_indev_get_state(bsp_display_get_input_dev()) == LV_INDEV_STATE_PRESSED) return LV_MAX(0, y);
+    int end = LV_MAX(0, y + lv_obj_get_scroll_bottom(body));
+    int step = lv_obj_get_content_height(body) * 2 / 3;
+    int next = LV_CLAMP(0, y + (down ? step : -step), end);
+    if (next != y) lv_obj_scroll_to_y(body, next, LV_ANIM_OFF);
+    return next;
+}
+
 static void draw_prompt(lv_obj_t *screen, lv_obj_t *header, reply_device_t *d, bool pending)
 {
     const reply_prompt_t *p = &d->state.prompt;
@@ -345,9 +361,9 @@ static void draw_prompt(lv_obj_t *screen, lv_obj_t *header, reply_device_t *d, b
         update_camera_label();
     }
 #endif
-    /* Only this viewport scrolls, and only by native touch. Generation changes
-     * replace it; queue, heartbeat and consent updates never move its buttons. */
+    /* Only the body scrolls. Queue, heartbeat and consent updates preserve it. */
     lv_obj_t *body = box(screen, 32, 91, WIDTH, bottom-91);
+    if (pending) question_viewport = body;
     lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_scroll_dir(body, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_AUTO);
@@ -383,6 +399,7 @@ static void draw(reply_device_t *d)
     if (lv_indev_get_state(touch) == LV_INDEV_STATE_PRESSED) lv_indev_wait_release(touch);
     lv_obj_clean(screen);
     count_label = expiry_label = NULL;
+    question_viewport = NULL;
 #if CONFIG_OMP_PRIVATE_CAMERA
     camera_label = NULL;
 #endif

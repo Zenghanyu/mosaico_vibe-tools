@@ -196,16 +196,18 @@ static void worker(void *unused)
     }
 }
 static int nibble(char c) { return c>='0' && c<='9' ? c-'0' : c>='a' && c<='f' ? c-'a'+10 : -1; }
-static esp_err_t choose(const esp_iris_rpc_request_t *r,uint8_t *out,size_t cap,size_t *used,void *ctx)
+enum { RPC_GESTURE_ANSWER = 8, RPC_GESTURE_SCROLL = 9 };
+static esp_err_t gesture_action(const esp_iris_rpc_request_t *r,uint8_t *out,size_t cap,size_t *used,void *ctx)
 {
     /* Canonical JSON.stringify({id,index,session}); reject trailing bytes,
      * duplicate keys, negative/fractional/out-of-range values, embedded NUL. */
     static const char form[]="{\"id\":\"00000000-0000-0000-0000-000000000000\",\"index\":0,\"session\":\"00000000000000000000000000000000\"}";
     char id[37]={0}, canonical[sizeof(form)], hex[33]={0}; uint8_t token[16];
-    unsigned idx=0; int status=400;
+    bool scroll = r->method_id == RPC_GESTURE_SCROLL;
+    unsigned idx=0; int status=400, scroll_y=-1;
     if (r->payload_size==sizeof(form)-1) {
         memcpy(id,r->payload+7,36); idx=r->payload[53]-'0'; memcpy(hex,r->payload+66,32);
-        bool valid=reply_uuid(id) && idx<REPLY_MAX_OPTIONS;
+        bool valid=reply_uuid(id) && idx<(scroll ? 2 : REPLY_MAX_OPTIONS);
         for (unsigned i=0;i<16;i++) { int a=nibble(hex[2*i]),b=nibble(hex[2*i+1]); if (a<0 || b<0) {valid=false; break;} token[i]=(a<<4)|b; }
         int n=snprintf(canonical,sizeof canonical,"{\"id\":\"%s\",\"index\":%u,\"session\":\"%s\"}",id,idx,hex);
         if (valid && n==(int)r->payload_size && !memcmp(canonical,r->payload,n)) {
@@ -214,15 +216,22 @@ static esp_err_t choose(const esp_iris_rpc_request_t *r,uint8_t *out,size_t cap,
                 uint64_t now=reply_now_ms(), version=d->state.version; reply_expire(&d->state,now);
                 if (version!=d->state.version) pc_revoke();
                 taskENTER_CRITICAL(&mux);
-                if (s.delivered && s.bound && now_ms()<s.deadline && !strcmp(s.id,id) && !memcmp(s.token,token,16) &&
-                    !strcmp(d->shown_id,id) && reply_choose(&d->state,id,d->shown_version,idx,now)) {
+                bool authorized = s.delivered && s.bound && now_ms()<s.deadline &&
+                    !strcmp(s.id,id) && !memcmp(s.token,token,16) && !strcmp(d->shown_id,id) &&
+                    !strcmp(d->state.prompt.id,id) && d->state.version==d->shown_version && d->state.index<0;
+                if (!scroll && authorized && reply_choose(&d->state,id,d->shown_version,idx,now)) {
                     reset_locked(); status=200;
                 }
-                taskEXIT_CRITICAL(&mux); bsp_display_unlock(); wake();
+                taskEXIT_CRITICAL(&mux);
+                if (scroll && authorized && (scroll_y=device_scroll_question(idx==1))>=0) status=200;
+                bsp_display_unlock();
+                if (!scroll && status==200) wake();
             } else status=503;
         }
     }
-    int n=snprintf((char *)out,cap,"{\"status\":%d,\"index\":null}",status);
+    int n = scroll && status==200
+        ? snprintf((char *)out,cap,"{\"status\":200,\"index\":null,\"scroll_y\":%d}",scroll_y)
+        : snprintf((char *)out,cap,"{\"status\":%d,\"index\":null}",status);
     if (n<0 || (size_t)n>=cap) return ESP_ERR_INVALID_SIZE;
     *used=n; return ESP_OK;
 }
@@ -244,7 +253,9 @@ esp_err_t pc_start(reply_device_t *d)
     s.cipher=heap_caps_calloc(1,TOTAL,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if (!s.cipher) return ESP_ERR_NO_MEM;
     if (esp_register_shutdown_handler(quiesce)!=ESP_OK) return ESP_FAIL;
-    esp_err_t err=esp_iris_rpc_register(0x4f4d,8,choose,d);
-    if (err!=ESP_OK) return err;
+    for (uint16_t method=RPC_GESTURE_ANSWER; method<=RPC_GESTURE_SCROLL; ++method) {
+        esp_err_t err=esp_iris_rpc_register(0x4f4d,method,gesture_action,d);
+        if (err!=ESP_OK) return err;
+    }
     return xTaskCreate(worker,"pc_capture",8192,NULL,4,&s.worker)==pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

@@ -10,8 +10,10 @@ function fixture() {
   const handlers = new Map<string, Handler>(), timers = new Set<() => void>();
   const writes: {state: string; payload: string; done: PromiseWithResolvers<void>}[] = [];
   let sessionName: string | undefined;
+  let todoPhases: {tasks: {status: string; content: string}[]}[] = [];
   const ctx = {
     cwd: '/private/path/项目', agent: {kind: 'main'},
+    sessionManager: {getTodoPhases: () => todoPhases},
     setInterval(tick: () => void, ms: number) { expect(ms).toBe(5000); timers.add(tick); return tick; },
     clearTimer(tick: () => void) { expect(timers.delete(tick)).toBe(true); },
   };
@@ -24,6 +26,7 @@ function fixture() {
   });
   return { timers, writes, states: () => writes.map(w => w.state),
     title(value: string) { sessionName = value; },
+    todo(value: typeof todoPhases) { todoPhases = value; },
     emit(type: string, kind = 'main', fields = {}) {
     // Hooks must never return the promise for a blocked transport.
     expect(handlers.get(type)!({type, messages:[], ...fields}, {...ctx, agent:{kind}})).toBeUndefined();
@@ -104,11 +107,18 @@ test('only a successful terminal settle of finished work queues a completion', a
     expect(h.writes).toHaveLength(2);
   }
 });
+test('resumed sessions publish their persisted in-progress todo before the first heartbeat', () => {
+  const h = fixture();
+  h.todo([{tasks:[{status:'in_progress',content:'排查摄像头'}]}]);
+  h.emit('session_switch');
+  h.emit('agent_start');
+  expect(h.writes[0]!.payload).toEndWith(' working ESP：排查摄像头');
+});
 
 test('only safe task labels fit on the display and never shorten the question', () => {
   expect(formatFlowLabel('编译固件')).toBe('编译固件');
   expect(formatFlowLabel('ESP：排查摄像头')).toBe('ESP：排查摄像头');
-  expect(formatFlowLabel('题'.repeat(20))).toBe('题'.repeat(8));
+  expect(formatFlowLabel('题'.repeat(20))).toBe('题'.repeat(18));
   for (const raw of ['/tmp/private', 'x\\ny', 'API_KEY=abc', '#36adb1', 'ghp_123456789012345678901234']) {
     expect(formatFlowLabel(raw)).toBeUndefined();
   }

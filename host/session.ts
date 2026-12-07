@@ -14,10 +14,10 @@ export function formatFlowLabel(source?: string): string | undefined {
   // Only curated titles, not prompt text, paths, or command/credential dumps.
   if (!topic || /[\\/\r\n`=@<>\p{Cc}\p{Cf}]|#[a-f0-9]{4,}\b|[a-z0-9_-]{24,}/iu.test(topic)) return;
   const safe = topic.normalize('NFC').replace(/[^a-zA-Z0-9._:：\-\u3400-\u4dbf\u4e00-\u9fff]+/gu, ' ').trim();
-  let name = '', bytes = Buffer.byteLength(topicMarker);
+  let name = '', bytes = 0;
   for (const c of safe) {
     bytes += Buffer.byteLength(c);
-    if (bytes > 32) break;
+    if (bytes > 56) break;
     name += c;
   }
   if (!/[\p{L}\p{N}]/u.test(name)) return;

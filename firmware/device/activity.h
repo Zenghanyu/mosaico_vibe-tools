@@ -1,7 +1,7 @@
 #pragma once
 #include "reply.h"
 
-#define FLOW_LABEL_BYTES 32
+#define FLOW_LABEL_BYTES 56
 #define FLOW_MAX 8
 #define FLOW_BODY_BYTES (36 + 1 + 7 + 1 + FLOW_LABEL_BYTES)
 typedef struct {

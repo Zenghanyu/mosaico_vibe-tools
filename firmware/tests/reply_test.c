@@ -165,7 +165,7 @@ static void working_flows(void)
     assert(activity_put(&a, other, sizeof(other)-1, 5000) == 200);
     const char *bad[] = {A " working", A " working ", A " Working x", A "  idle x",
                          A " working \xc0\x80", A " idle \xed\xa0\x80", A " working \xe4\xb8",
-                         A " working abc\n", A " working 123456789012345678901234567890123"};
+                         A " working abc\n", A " working 123456789012345678901234567890123456789012345678901234567"};
     for (size_t i=0; i<sizeof(bad)/sizeof(*bad); ++i)
         assert(activity_put(&a, bad[i], strlen(bad[i]), 15500) == 400);
     assert(activity_put(&a, start, sizeof(start), 15500) == 400); /* embedded/trailing NUL */

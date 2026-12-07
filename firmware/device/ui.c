@@ -118,7 +118,7 @@ static void choose(lv_event_t *e)
 typedef enum { IDLE, WORK, ASK, DONE, COMPLETE, WIFI } scene_t;
 static scene_t scene;
 enum { INK = 0x493c38, MUTED = 0x645e54, AMBER = 0x975125, WIDTH = 416,
-       TAP_MS = 650, LATE_MS = 10000, PAGE_MS = 2000, TOPIC_PREVIEW_CHARS = 6 };
+       TAP_MS = 650, LATE_MS = 10000, PAGE_MS = 2000, TOPIC_PREVIEW_CHARS = 12 };
 static const lv_font_t *const small = &lv_font_source_han_sans_sc_16_cjk;
 static lv_obj_t *heading, *count_label, *expiry_label;
 static lv_obj_t *work_topic;

@@ -14,6 +14,14 @@ export function registerActivity(pi: ExtensionAPI, publish: Publish) {
   let taskTopic: string | undefined;
   let unfinished = false;
   const refreshTopic = () => setFlowTopic(taskTopic, pi.getSessionName());
+  function syncTodoFromSession(ctx: {sessionManager?: {getTodoPhases?: () => {tasks: {status: string; content: string}[]}[]}}) {
+    const phases = ctx.sessionManager?.getTodoPhases?.();
+    if (!phases) return;
+    unfinished = phases.some(p => p.tasks.some(t => t.status === 'pending' || t.status === 'in_progress'));
+    taskTopic = phases.find(p => p.tasks.some(t => t.status === 'in_progress'))
+      ?.tasks.find(t => t.status === 'in_progress')?.content;
+    refreshTopic();
+  }
 
   async function enqueue(state: Activity) {
     pending = state;
@@ -44,10 +52,12 @@ export function registerActivity(pi: ExtensionAPI, publish: Publish) {
     if (ctx.agent.kind !== 'main') return;
     taskTopic = undefined;
     unfinished = false;
+    syncTodoFromSession(ctx);
     refreshTopic();
   });
   pi.on('agent_start', (_event, ctx) => {
     if (ctx.agent.kind !== 'main' || closed || stopRenewal) return;
+    syncTodoFromSession(ctx);
     refreshTopic();
     const timer = ctx.setInterval(() => {
       if (stopRenewal !== stop) return;

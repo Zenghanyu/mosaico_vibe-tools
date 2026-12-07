@@ -32,14 +32,14 @@ print(json.dumps({'device_id':device, 'status':'succeeded', 'response':{'payload
     async function session(trace: string) {
       const proc = Bun.spawn([process.execPath, '-e', script], {cwd:root, stdout:'ignore', stderr:'pipe', env:{
         PATH:process.env.PATH, MOSAICO_PYTHON:'python3', MOSAICO_WORKSPACE:root,
-        MOSAICO_DEVICE_ID:'test-board', MOSAICO_FLOW_NAME:'/private/项目', MOSAICO_GESTURES:'0', TRACE:join(root, trace),
+        MOSAICO_DEVICE_ID:'test-board', MOSAICO_FLOW_NAME:'排查摄像头', MOSAICO_GESTURES:'0', TRACE:join(root, trace),
       }});
       const errors = await new Response(proc.stderr).text();
       expect(await proc.exited, errors).toBe(0);
       const calls: [number, string][] = (await readFile(join(root, trace), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
       expect(calls.map(([m]) => m)).toEqual([4, 1, 2, 3, 4]);
       const [id, state, label] = calls[0]![1].split(' ');
-      expect(state).toBe('working'); expect(label).toBe(`项目-${id!.slice(0,6)}`);
+      expect(state).toBe('working'); expect(label).toBe('ESP：排查摄像头');
       expect(calls[4]![1]).toBe(`${id} idle ${label}`);
       const q = JSON.parse(calls[1]![1]);
       expect(q.title).toBe(`[${label}] 继续？`); expect(q.id).not.toBe(id);

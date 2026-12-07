@@ -5,31 +5,45 @@ import { randomUUID } from 'node:crypto';
 const sessionId = randomUUID();
 let label: string | undefined;
 
-export function formatFlowLabel(source: string, id: string): string {
-  const leaf = source.trim().split(/[/\\]+/).filter(Boolean).at(-1) ?? '';
-  const safe = leaf.normalize('NFC').replace(/[^a-zA-Z0-9._\-\u3400-\u4dbf\u4e00-\u9fff]+/gu, ' ').trim();
-  const suffix = `-${id.slice(0, 6)}`;
-  let name = '', bytes = suffix.length;
+// Wire envelope only: removing it on the board also fixes already-open OMP sessions.
+const topicMarker = 'ESP：';
+const fallback = '处理任务';
+
+export function formatFlowLabel(source?: string): string | undefined {
+  const topic = source?.trim();
+  // Only curated titles, not prompt text, paths, or command/credential dumps.
+  if (!topic || /[\\/\r\n`=@<>\p{Cc}\p{Cf}]|#[a-f0-9]{4,}\b|[a-z0-9_-]{24,}/iu.test(topic)) return;
+  const safe = topic.normalize('NFC').replace(/[^a-zA-Z0-9._:：\-\u3400-\u4dbf\u4e00-\u9fff]+/gu, ' ').trim();
+  let name = '', bytes = Buffer.byteLength(topicMarker);
   for (const c of safe) {
     bytes += Buffer.byteLength(c);
     if (bytes > 32) break;
     name += c;
   }
-  return (/^[.\s]*$/.test(name) ? 'OMP' : name.trimEnd()) + suffix;
+  if (!/[\p{L}\p{N}]/u.test(name)) return;
+  return name.trimEnd();
 }
 
-export function flowLabel(cwd = process.cwd()): string {
-  return label ??= formatFlowLabel(process.env.MOSAICO_FLOW_NAME?.trim() || cwd, sessionId);
+export function setFlowTopic(task?: string, sessionName?: string): boolean {
+  const next = formatFlowLabel(process.env.MOSAICO_FLOW_NAME) ?? formatFlowLabel(task) ??
+    formatFlowLabel(sessionName) ?? fallback;
+  const changed = next !== flowLabel();
+  label = next;
+  return changed;
 }
 
-export type Activity = 'working' | 'idle';
+export function flowLabel(): string {
+  return label ?? (formatFlowLabel(process.env.MOSAICO_FLOW_NAME) ?? fallback);
+}
+
+export type Activity = 'working' | 'idle' | 'done';
 export function activityPayload(state: Activity): string {
-  return `${sessionId} ${state} ${flowLabel()}`;
+  return `${sessionId} ${state} ${topicMarker}${flowLabel()}`;
 }
 
 export function questionTitle(title: string): string {
-  const decorated = `[${flowLabel()}] ${title}`;
-  // Never lose the end of a question (negation, units, etc.) just to fit.
-  if (Buffer.byteLength(decorated) > 160) throw new Error('Labeled question does not fit on device');
-  return decorated;
+  const decorated = `[${topicMarker}${flowLabel()}] ${title}`;
+  if (Buffer.byteLength(title) > 160) throw new Error('Question does not fit on device');
+  // Prefer the full question over its optional display title.
+  return Buffer.byteLength(decorated) <= 160 ? decorated : title;
 }

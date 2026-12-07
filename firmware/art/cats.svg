@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="576" height="144" viewBox="0 0 576 144">
+  <title>饭团猫打字室 · 睡觉、打字、换爪、提问</title>
+  <!-- The cat, tail, keyboard and asking paw use the approved preview paths.
+       Each tile has a transparent 144px canvas. No fonts or external assets. -->
+  <defs>
+    <g id="bun" stroke="#493c38" stroke-width="3.4" stroke-linejoin="round">
+      <path d="M-43 15Q-46 2-34-17L-31-39Q-30-44-25-41L-12-32Q0-37 13-32L26-42Q31-45 32-39L35-17Q47 2 44 16Q41 33 1 33Q-38 33-43 15Z" fill="#fff8e6"/>
+      <path d="M-27-35l2 9 7-5z M27-35l-8 5 7 4z" fill="#f29d90" stroke="none"/>
+      <path d="M-11 31l1-11q10-4 20 0l1 11q-11 3-22 0" fill="#425c50" stroke="none"/>
+      <path d="M-5 5q3 6 5 1 3 5 6-1" fill="none" stroke-width="2.3" stroke-linecap="round"/>
+      <g fill="#f3af9e" stroke="none"><ellipse cx="-23" cy="6" rx="6" ry="3"/><ellipse cx="23" cy="6" rx="6" ry="3"/></g>
+    </g>
+    <g id="eyes" fill="#493c38"><ellipse cx="-13" cy="-3" rx="3" ry="4"/><ellipse cx="13" cy="-3" rx="3" ry="4"/></g>
+    <g id="desk">
+      <use xlink:href="#bun"/><use xlink:href="#eyes"/>
+      <path d="M-32 27h63l7 13h-76z" fill="#a3c8b6" stroke="#493c38" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M-24 34h5m5 0h5m5 0h5m5 0h5m5 0h5" stroke="#547767" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+    <g id="paws" fill="#fff8e6" stroke="#493c38" stroke-width="2.5">
+      <ellipse cx="-19" cy="24" rx="8" ry="5" transform="rotate(-14 -19 24)"/>
+      <ellipse cx="20" cy="29" rx="8" ry="5"/>
+    </g>
+  </defs>
+  <g transform="translate(76 83) scale(1.14) rotate(-8) scale(1.15 .84)">
+    <use xlink:href="#bun"/>
+    <path d="M-21-2q7 7 14 0m14 0q7 7 14 0" stroke="#493c38" fill="none" stroke-width="3" stroke-linecap="round"/>
+    <path d="M-33 24q-16-5-22 3t17 10q20 0 25-7" fill="#fff8e6" stroke="#493c38" stroke-width="3"/>
+  </g>
+  <path d="M111 38h6l-6 6h6 M120 22h9l-9 10h9" fill="none" stroke="#8a758f" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <g transform="translate(216 74) scale(1.38)"><use xlink:href="#desk"/><use xlink:href="#paws"/></g>
+  <g transform="translate(360 74) scale(1.38)"><use xlink:href="#desk"/><use xlink:href="#paws" transform="scale(-1 1)"/></g>
+  <g transform="translate(497 79) scale(1.26)">
+    <use xlink:href="#bun"/><use xlink:href="#eyes"/>
+    <path d="M31 17q14 2 22-15q6-13 0-17q-6-4-10 7l-9 10" fill="#fff8e6" stroke="#493c38" stroke-width="3" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -13,6 +13,9 @@ async def run(root, cli):
     provider = root/'offline-provider.ts'
     shutil.copyfile(host/'tests/offline-provider.ts', provider)
     env = {k: os.environ[k] for k in ('HOME','PATH','MOSAICO_WORKSPACE','MOSAICO_DEVICE_ID','MOSAICO_PYTHON')}
+    for k in ('MOSAICO_GESTURES', 'MOSAICO_VISION_PYTHON', 'MOSAICO_FLOW_NAME', 'MOSAICO_GESTURE_DIAG'):
+        if k in os.environ:
+            env[k] = os.environ[k]
     env.update(PI_CODING_AGENT_DIR=str(root/'omp-state'), OPENAI_API_KEY='offline-placeholder-not-a-key')
     proc = await asyncio.create_subprocess_exec(cli, '--mode', 'rpc-ui', '--offline', '--no-extensions', '--no-session', '--no-lsp', '--no-pty', '--no-rules', '--no-context-files', '--no-skills', '--tools', 'ask', '--model', 'openai/gpt-4.1', '-e', str(host/'extension.ts'), '-e', str(provider), cwd=root, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=2**21)
     value = None

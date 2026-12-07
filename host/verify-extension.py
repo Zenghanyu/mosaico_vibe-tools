@@ -51,6 +51,16 @@ async def exercise(cmd, cwd, env, simulated_board):
                 reply = event['messages'][-1]
                 assert reply['role'] == 'assistant' and reply['stopReason'] == 'stop', reply
                 assert any(c.get('text') == f'已收到：{value}' for c in reply['content']), reply
+                if simulated_board:
+                    # The RPC end event and the extension notification have separate
+                    # delivery queues. Wait for the fixture, not a delay or process exit.
+                    states = []
+                    while line := await proc.stderr.readline():
+                        if line.startswith(b'probe-activity:'):
+                            states.append(line.strip().split(b':', 1)[1])
+                            if states[-1] == b'idle':
+                                break
+                    assert states[-1:] == [b'idle'] and set(states[:-1]) == {b'working'}, states
                 return
             elif (kind == 'prompt_result' and event.get('status') != 'completed') or event.get('success') is False:
                 raise RuntimeError(f'No successful ask: {event}')
@@ -94,9 +104,14 @@ def main():
         sim.mkdir()
         shutil.copy2(extension, sim / extension.name)
         shutil.copy2(extension.with_name('choice-form.ts'), sim / 'choice-form.ts')
+        shutil.copy2(extension.with_name('activity.ts'), sim / 'activity.ts')
+        shutil.copy2(extension.with_name('session.ts'), sim / 'session.ts')
         # Only the second run substitutes device I/O. The real native dialog,
         # tool runner, assistant turn, and extension logic run in both cases.
-        (sim / 'transport.ts').write_text('export async function watchDevice() { return 0; }\n')
+        (sim / 'transport.ts').write_text(
+            'import { writeSync } from "node:fs";\n'
+            'export async function publishActivity(state) { writeSync(2, "probe-activity:" + state + "\\n"); }\n'
+            'export async function watchDevice() { return 0; }\n')
         for entry in (extension, sim / extension.name):
             simulated = entry != extension
             cmd = [*base, *flags, '-e', str(entry), '-e', str(provider)]

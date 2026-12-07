@@ -77,7 +77,13 @@ add_dependencies(system-update-bundle reply-image-budget)
         shutil.copyfile(FIRMWARE/name, dest/name)
     shutil.copytree(FIRMWARE/'device', dest/'device')
     root.write_text(cmake)
-    manifest.write_text(deps.replace('  espressif/esp-gsp: "==1.5.1"\n', ''))
+    # Match the pinned Interaction driver's strip version, without pulling
+    # in its input/IR drivers or the unrelated camera component.
+    manifest.write_text(deps.replace('  espressif/esp-gsp: "==1.5.1"\n',
+                                     '  espressif/esp_codec_dev: "~1.6"\n'
+                                     '  espressif/led_strip: "==3.0.3"\n'
+                                     '  mosaico_module_mgr:\n'
+                                     '    path: "../../../submodule/esp-mosaico-bsp/components/mosaico_module_mgr"\n'))
     (proj/'main/CMakeLists.txt').write_text('idf_component_register(PRIV_REQUIRES app_reply)\n')
     application.write_text(defaults.rstrip() + '\n' + (FIRMWARE/'reply.defaults').read_text())
     print(f'Installed device sources into {dest}; partition table unchanged.')

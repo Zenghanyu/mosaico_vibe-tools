@@ -1,6 +1,7 @@
 /* Small, bounded decoder for exactly the three fields of a question. No heap,
  * recursion, numeric coercion or silently truncated strings. */
 #include "reply.h"
+#include "device/activity.h"
 #include <string.h>
 
 typedef struct { const uint8_t *at, *end; } reader_t;
@@ -57,14 +58,10 @@ static bool unicode_escape(reader_t *r, uint32_t *cp)
     }
     return !(*cp >= 0xdc00 && *cp <= 0xdfff);
 }
-static bool codepoint(reader_t *r, uint32_t *cp)
+/* Raw flow labels share the question decoder's canonical UTF-8 checks,
+ * but a backslash or quote is literal here (this is not JSON). */
+static bool raw_char(reader_t *r, uint32_t *cp)
 {
-    if (take(r, '\\')) {
-        if (take(r, 'u')) return unicode_escape(r, cp);
-        if (r->at == r->end) return false;
-        *cp = *r->at++;
-        return *cp == '"' || *cp == '/' || *cp == '\\'; /* reject control characters */
-    }
     const unsigned len = sequence_len(*r->at);
     if (!len || (size_t)(r->end - r->at) < len) return false;
     for (unsigned i = 1; i < len; i++) if ((r->at[i] & 0xc0) != 0x80) return false;
@@ -72,6 +69,14 @@ static bool codepoint(reader_t *r, uint32_t *cp)
     *cp = reply_next_char(&at);
     r->at += len;
     return *cp <= 0x10ffff && (*cp < 0xd800 || *cp > 0xdfff) && len == utf8_size(*cp);
+}
+static bool codepoint(reader_t *r, uint32_t *cp)
+{
+    if (!take(r, '\\')) return raw_char(r, cp);
+    if (take(r, 'u')) return unicode_escape(r, cp);
+    if (r->at == r->end) return false;
+    *cp = *r->at++;
+    return *cp == '"' || *cp == '/' || *cp == '\\';
 }
 static bool string(reader_t *r, char *out, size_t capacity)
 {
@@ -134,4 +139,49 @@ bool reply_parse_id(const char *data, size_t size, char id[37])
         !string(&r, id, 37) || !reply_uuid(id) || !token(&r, '}')) return false;
     whitespace(&r);
     return r.at == r.end;
+}
+
+static void remove_flow(activity_t *a, unsigned i)
+{
+    --a->count;
+    memmove(&a->flows[i], &a->flows[i+1], (a->count-i)*sizeof(flow_t));
+    ++a->revision;
+}
+void activity_expire(activity_t *a, uint64_t now)
+{
+    for (unsigned i = a->count; i-- > 0;)
+        if (now - a->flows[i].seen >= REPLY_LEASE_MS) remove_flow(a, i);
+}
+int activity_put(activity_t *a, const char *data, size_t n, uint64_t now)
+{
+    if (n < 43 || n > FLOW_BODY_BYTES || data[36] != ' ') return 400;
+    char id[37];
+    memcpy(id, data, 36); id[36] = 0;
+    if (!reply_uuid(id)) return 400;
+    bool working = n >= 46 && !memcmp(data + 37, "working ", 8);
+    if (!working && memcmp(data + 37, "idle ", 5)) return 400;
+    const char *name = data + (working ? 45 : 42);
+    size_t bytes = data + n - name;
+    if (!bytes || bytes > FLOW_LABEL_BYTES) return 400;
+    reader_t r = {(const uint8_t *)name, (const uint8_t *)data + n};
+    while (r.at != r.end) {
+        uint32_t cp;
+        if (!raw_char(&r, &cp) || cp < 32 || (cp >= 0x7f && cp <= 0x9f)) return 400;
+    }
+    activity_expire(a, now);
+    unsigned i = 0;
+    while (i < a->count && strcmp(a->flows[i].id, id)) ++i;
+    if (!working) {
+        if (i < a->count) remove_flow(a, i);
+        return 200;
+    }
+    if (i == FLOW_MAX) return 409;
+    flow_t *f = &a->flows[i];
+    if (i == a->count || strlen(f->label) != bytes || memcmp(f->label, name, bytes)) {
+        if (i == a->count) { ++a->count; memcpy(f->id, id, sizeof(id)); }
+        memcpy(f->label, name, bytes); f->label[bytes] = 0;
+        ++a->revision;
+    }
+    f->seen = now;
+    return 200;
 }

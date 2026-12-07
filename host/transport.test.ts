@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { test, expect } from 'bun:test';
-import { watchPaired } from './transport';
+import { publishPairedActivity, watchPaired } from './transport';
+import { activityPayload } from './session';
 
 async function scenario(answer: number | null, mode: 'ok'|'wrong-key'|'gone'|'cancel' = 'ok') {
   let sent = false, removed = false, active = '', polls = 0;
@@ -34,3 +35,52 @@ test('does not disclose prompt to wrong device', () => scenario(null,'wrong-key'
 test('stale question cannot answer a different prompt', () => scenario(null,'gone'));
 test('terminal cancellation retires pending device question', () => scenario(null,'cancel'));
 test('out-of-range selection is never delivered to the agent', () => scenario(3));
+
+test('every heartbeat requires a fresh proof before the raw scoped lease is disclosed', async () => {
+  const nonces = new Set<string>(), writes: string[] = [];
+  const server = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(req) {
+    const {pathname, searchParams} = new URL(req.url);
+    if (pathname === '/pair' && req.method === 'GET') {
+      const nonce = searchParams.get('nonce')!;
+      nonces.add(nonce);
+      return Response.json({proof:createHmac('sha256','fixture').update(nonce).digest('hex')});
+    }
+    if (pathname !== '/activity' || req.method !== 'PUT' || req.headers.get('content-type') !== 'text/plain')
+      return new Response(null, {status:400});
+    writes.push(await req.text()); return Response.json({});
+  }});
+  try {
+    const publish = (key: string, state: 'working' | 'idle') => publishPairedActivity(server.url.origin, key, state, new AbortController().signal);
+    await publish('fixture', 'working');
+    await expect(publish('wrong', 'working')).rejects.toThrow('pairing');
+    await publish('fixture', 'idle');
+    expect(nonces.size).toBe(3);
+    expect(writes).toEqual([activityPayload('working'), activityPayload('idle')]);
+  } finally { server.stop(true); }
+});
+
+for (const conflict of [false, true]) test(conflict ? '409 never removes someone else’s question' : 'full queue retries and cleans only its admitted UUID', async () => {
+  const ops: string[] = [], puts: string[] = [];
+  const server = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(req) {
+    const {pathname, searchParams} = new URL(req.url);
+    if (pathname === '/pair')
+      return Response.json({proof:createHmac('sha256','fixture').update(searchParams.get('nonce')!).digest('hex')});
+    if (req.method === 'PUT') {
+      puts.push(await req.text());
+      return Response.json({}, {status:conflict ? 409 : puts.length === 1 ? 429 : 200});
+    }
+    ops.push(`${req.method} ${pathname}?id=${searchParams.get('id')}`);
+    return Response.json({index:1});
+  }});
+  try {
+    const result = watchPaired(server.url.origin, 'fixture', '哪个？', ['甲', '乙'], new AbortController().signal, 1);
+    if (conflict) {
+      await expect(result).rejects.toThrow('409'); expect(puts).toHaveLength(1); expect(ops).toEqual([]);
+    } else {
+      expect(await result).toBe(1);
+      const id = JSON.parse(puts[0]!).id;
+      expect(puts).toEqual([puts[0], puts[0]]);
+      expect(ops).toEqual([`GET /answer?id=${id}`, `DELETE /question?id=${id}`]);
+    }
+  } finally { server.stop(true); }
+});

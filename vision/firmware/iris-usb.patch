@@ -1,0 +1,58 @@
+--- a/src/esp_iris_transport_usb.c
++++ b/src/esp_iris_transport_usb.c
+@@ -122,7 +122,7 @@
+ static const char s_langid[] = {0x09, 0x04};
+ static const char *s_strings[] = {
+     s_langid, CONFIG_ESP_IRIS_USB_MANUFACTURER, CONFIG_ESP_IRIS_USB_PRODUCT,
+-    s_serial, "ESP-Iris 0.2 console", "ESP-Iris 0.2 data",
++    s_serial, "ESP-Iris 0.2 console", "ESP-Iris 0.2 data", "OMP private luma v1",
+ };
+ 
+ static const tusb_desc_device_t s_device = {
+@@ -134,8 +134,12 @@
+     .bcdDevice = 0x0200, .iManufacturer = 1, .iProduct = 2, .iSerialNumber = 3,
+     .bNumConfigurations = 1,
+ };
+-#define IRIS_USB_CONFIG_BYTES (TUD_CONFIG_DESC_LEN + IRIS_USB_CDC_COUNT * TUD_CDC_DESC_LEN)
+-#define IRIS_USB_CONFIG_HEAD TUD_CONFIG_DESCRIPTOR(1, IRIS_USB_CDC_COUNT * 2, 0, \
++/* EP0-only, separately claimable interface. No IN FIFO or image backlog. */
++_Static_assert(IRIS_USB_CDC_COUNT == 2 && CFG_TUD_VENDOR == 1, "private camera needs dual CDC and vendor driver");
++extern void pc_revoke(void);
++#define PC_INTERFACE 9, TUSB_DESC_INTERFACE, 4, 0, 0, TUSB_CLASS_VENDOR_SPECIFIC, 0x4f, 1, 6
++#define IRIS_USB_CONFIG_BYTES (TUD_CONFIG_DESC_LEN + IRIS_USB_CDC_COUNT * TUD_CDC_DESC_LEN + 9)
++#define IRIS_USB_CONFIG_HEAD TUD_CONFIG_DESCRIPTOR(1, IRIS_USB_CDC_COUNT * 2 + 1, 0, \
+     IRIS_USB_CONFIG_BYTES, 0, 100)
+ static const uint8_t s_fs_config[] = {
+     IRIS_USB_CONFIG_HEAD,
+@@ -143,6 +147,7 @@
+ #if CONFIG_ESP_IRIS_DATA_LINK
+     TUD_CDC_DESCRIPTOR(2, 5, 0x83, 8, 0x04, 0x84, 64),
+ #endif
++    PC_INTERFACE,
+ };
+ #if TUD_OPT_HIGH_SPEED
+ static const uint8_t s_hs_config[] = {
+@@ -151,6 +156,7 @@
+ #if CONFIG_ESP_IRIS_DATA_LINK
+     TUD_CDC_DESCRIPTOR(2, 5, 0x83, 8, 0x04, 0x84, 512),
+ #endif
++    PC_INTERFACE,
+ };
+ #endif
+ 
+@@ -205,6 +211,7 @@
+     if (itf < 0 || itf >= IRIS_USB_CDC_COUNT || event == NULL) return;
+     if (atomic_load(&s_shutting_down)) return;
+     const bool opened = event->line_state_changed_data.dtr;
++    if (itf == 1 && !opened) pc_revoke();
+ #if CONFIG_ESP_IRIS_USB_AUTO_DOWNLOAD
+     if (itf == 0) usb_download_line_state(opened, event->line_state_changed_data.rts);
+ #endif
+@@ -234,6 +241,7 @@
+     const bool detached = event->id == TINYUSB_EVENT_DETACHED;
+     const bool suspended = event->id == TINYUSB_EVENT_SUSPENDED;
+     const bool resumed = event->id == TINYUSB_EVENT_RESUMED;
++    if (attached || detached || suspended) pc_revoke();
+     if (!attached && !detached && !suspended && !resumed) return;
+     unsigned line_state[IRIS_USB_CDC_COUNT] = {0};
+     if (resumed) {

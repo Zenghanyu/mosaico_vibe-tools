@@ -9,7 +9,7 @@ static esp_err_t json(httpd_req_t *r, int code, const char *s)
 {
     const char *status = code == 200 ? "200 OK" : code == 400 ? "400 Bad Request" :
         code == 404 ? "404 Not Found" : code == 409 ? "409 Conflict" : code == 413 ? "413 Payload Too Large" :
-        code == 422 ? "422 Unprocessable Content" : "503 Service Unavailable";
+        code == 422 ? "422 Unprocessable Content" : code == 429 ? "429 Too Many Requests" : "503 Service Unavailable";
     httpd_resp_set_status(r, status);
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
@@ -68,6 +68,19 @@ static esp_err_t put_question(httpd_req_t *r)
     free(body);
     return json(r, code, "{}");
 }
+static esp_err_t put_activity(httpd_req_t *r)
+{
+    char body[FLOW_BODY_BYTES];
+    if (!r->content_len) return json(r, 400, "{}");
+    if (r->content_len > sizeof(body)) { json(r, 413, "{}"); return ESP_FAIL; }
+    size_t used = 0;
+    while (used < r->content_len) {
+        int n = httpd_req_recv(r, body + used, r->content_len - used);
+        if (n <= 0) return ESP_FAIL;
+        used += n;
+    }
+    return json(r, device_activity(r->user_ctx, body, used), "{}");
+}
 static esp_err_t get_or_delete(httpd_req_t *r)
 {
     char id[37];
@@ -86,6 +99,7 @@ esp_err_t reply_http_start(reply_device_t *d)
     const httpd_uri_t routes[] = {
         {.uri="/pair", .method=HTTP_GET, .handler=pair, .user_ctx=d},
         {.uri="/question", .method=HTTP_PUT, .handler=put_question, .user_ctx=d},
+        {.uri="/activity", .method=HTTP_PUT, .handler=put_activity, .user_ctx=d},
         {.uri="/answer", .method=HTTP_GET, .handler=get_or_delete, .user_ctx=d},
         {.uri="/question", .method=HTTP_DELETE, .handler=get_or_delete, .user_ctx=d},
     };

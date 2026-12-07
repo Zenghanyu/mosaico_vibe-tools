@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { simpleChoice } from './choice-form';
-import { watchDevice } from './transport';
+import { registerActivity } from './activity';
+import { publishActivity, watchDevice } from './transport';
 
 // OMP 19.4.0: re-register the same tool, then invoke *its native implementation*
 // after OMP's normal approval gate. No changes to the shared UI, plan review or
@@ -53,7 +57,20 @@ export function registerAsk(pi: ExtensionAPI, watch: typeof watchDevice) {
 }
 
 export default function mosaico(pi: ExtensionAPI) {
+  // An explicit launch profile wins. Ordinary OMP sessions can reuse this
+  // user's paired USB board without a synchronous hardware probe on startup.
+  if (!process.env.MOSAICO_WORKSPACE) {
+    try {
+      const profile = JSON.parse(readFileSync(join(homedir(), '.config/omp-mosaico-reply/auto-usb.json'), 'utf8'));
+      if (/^[0-9a-f]{32}$/i.test(profile.MOSAICO_DEVICE_ID) && typeof profile.MOSAICO_WORKSPACE === 'string') {
+        for (const key of ['MOSAICO_WORKSPACE','MOSAICO_DEVICE_ID','MOSAICO_PYTHON','MOSAICO_GESTURES','MOSAICO_VISION_PYTHON']) {
+          if (process.env[key] === undefined && typeof profile[key] === 'string') process.env[key] = profile[key];
+        }
+      }
+    } catch { /* No local USB profile: retain the existing transport defaults. */ }
+  }
   registerAsk(pi, watchDevice);
+  registerActivity(pi, publishActivity);
   pi.registerCommand('mosaico-test', {
     description: 'Test Mosaico with a real two-choice ask (uses a model turn)',
     async handler(_args, ctx) {

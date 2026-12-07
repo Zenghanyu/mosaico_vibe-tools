@@ -1,6 +1,6 @@
 import Foundation
 
-struct Point {
+struct Point: Equatable {
     var x, y: Double
     static func - (lhs: Self, rhs: Self) -> Self { .init(x: lhs.x - rhs.x, y: lhs.y - rhs.y) }
     func dot(_ other: Self) -> Double { x * other.x + y * other.y }
@@ -12,7 +12,8 @@ struct Digit {
     let base, hinge, tip: Point
 }
 
-enum HandInput: Equatable { case absent, multiple, unknown, count(Int) }
+struct Palm: Equatable { let center: Point; let width: Double }
+enum HandInput: Equatable { case absent, multiple, unknown, count(Int), openPalm(Palm) }
 
 // Classify only deliberately recognizable counting shapes. Never treat an
 // uncertain/occluded finger as folded. Distances use the hand's own scale;
@@ -49,6 +50,10 @@ func handCount(wrist: Point, thumb: Digit, fingers: [Digit]) -> HandInput {
     case 0b00001, 0b00010: return .count(1) // thumb OR index
     case 0b00011, 0b00110: return .count(2) // thumb+index OR V
     case 0b00111, 0b01110, 0b11100: return .count(3)
+    case 0b11111:
+        let knuckles = fingers[0].base, far = fingers[3].base
+        return .openPalm(Palm(center: Point(x: (knuckles.x+far.x+2*wrist.x)/4,
+                                            y: (knuckles.y+far.y+2*wrist.y)/4), width: width))
     default: return .unknown
     }
 }

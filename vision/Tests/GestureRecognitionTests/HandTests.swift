@@ -17,7 +17,12 @@ final class HandTests: XCTestCase {
             for (mask, n) in [(1,1), (2,1), (3,2), (6,2), (7,3), (14,3), (28,3)] {
                 XCTAssertEqual(classify(mask, side), .count(n))
             }
-            for mask in [0, 4, 18, 26, 30, 31] { XCTAssertEqual(classify(mask, side), .unknown) }
+            for mask in [0, 4, 18, 26, 30] { XCTAssertEqual(classify(mask, side), .unknown) }
+            guard case .openPalm(let p) = classify(31, side) else {
+                XCTFail("Five extended fingers must not count as an answer")
+                continue
+            }
+            XCTAssertEqual(p.width, 18)
             XCTAssertEqual(classify(2, side, thumbX: 15), .unknown)
         }
     }

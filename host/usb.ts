@@ -42,6 +42,7 @@ export async function watchUsb(workspace: string, title: string, options: string
     poll: () => rpc('2', query, signal),
     clear: () => rpc('3', query, AbortSignal.timeout(3000)),
     onAdmitted: () => startGestureInput(id, device, options, signal,
-      (index, session) => rpc('8', JSON.stringify({id, index, session}), signal)),
+      (index, session) => rpc('8', JSON.stringify({id, index, session}), signal),
+      (direction, session, cancel) => rpc('9', JSON.stringify({id, index: direction === 'up' ? 0 : 1, session}), cancel)),
   }, options.length, signal, 500);
 }

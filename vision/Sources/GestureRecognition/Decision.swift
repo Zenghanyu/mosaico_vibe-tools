@@ -1,8 +1,8 @@
 import Foundation
 
 public enum Mode: String { case choices, yesno }
-public enum Gesture: String, Encodable { case finger1, finger2, finger3, yes, no }
-public enum Phase: String, Encodable { case candidate, confirm }
+public enum Gesture: String, Encodable { case finger1, finger2, finger3, yes, no, up, down }
+public enum Phase: String, Encodable { case candidate, confirm, scroll }
 public struct Event: Encodable, Equatable {
     public let phase: Phase
     public let gesture: Gesture

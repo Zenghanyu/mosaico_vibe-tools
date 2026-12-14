@@ -9,28 +9,34 @@
 #include <string.h>
 
 static const char *const TAG = "reply_alert";
-/* Only this worker uses the speaker in the reply image. The isolated capture
- * image does not start it. No input or camera codec is opened. */
+/* The alert worker is the only owner of speaker and motor output. */
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t worker;
 static char visible[sizeof(((reply_prompt_t *)0)->id)];
+static bool completion_visible;
 static uint32_t generation;
 static _Atomic(const char *) light = "screen";
+static atomic_bool light_on;
 static _Atomic(const char *) audio = "untested";
 
 const char *reply_alert_light_backend(void) { return atomic_load(&light); }
+bool reply_alert_light_on(void) { return atomic_load(&light_on); }
 const char *reply_alert_audio_backend(void) { return atomic_load(&audio); }
 
-void reply_alert_update(bool pending, const char *id)
+void reply_alert_update(const char *id, bool completed)
 {
     /* A bounded copy, no queue backlog or pointer into LVGL's mutable state. */
-    const size_t len = pending && id ? strnlen(id, sizeof(visible)) : 0;
+    const size_t len = id ? strnlen(id, sizeof(visible)) : 0;
     if (len != sizeof(visible) - 1) id = "";
     TaskHandle_t wake = NULL;
     portENTER_CRITICAL(&lock);
     if (strcmp(visible, id) != 0) {
         memcpy(visible, id, id[0] ? sizeof(visible) : 1);
         ++generation;
+        wake = worker;
+    }
+    if (completion_visible != completed) {
+        completion_visible = completed;
         wake = worker;
     }
     portEXIT_CRITICAL(&lock);
@@ -145,19 +151,26 @@ static void alert_task(void *unused)
         portENTER_CRITICAL(&lock);
         uint32_t current = generation;
         bool pending = visible[0] != '\0';
+        bool illuminate = pending || completion_visible;
         portEXIT_CRITICAL(&lock);
-        if (discover) atomic_store(&light, right_led_sync(pending));
-        if (current == handled) continue;
-        handled = current;
-        if (has_led && lit != pending) {
-            if (bsp_led_set(pending) == ESP_OK) lit = pending;
+        if (discover) {
+            const char *backend = right_led_sync(illuminate);
+            atomic_store(&light, backend);
+            atomic_store(&light_on, illuminate && strcmp(backend, "screen") != 0);
+        }
+        if (has_led && lit != illuminate) {
+            if (bsp_led_set(illuminate) == ESP_OK) lit = illuminate;
             else {
                 (void)bsp_led_set(false);
                 has_led = false;
                 atomic_store(&light, "screen");
+                lit = false;
                 ESP_LOGW(TAG, "Status LED write failed; light=screen");
             }
         }
+        if (!discover) atomic_store(&light_on, lit);
+        if (current == handled) continue;
+        handled = current;
         if (pending && motor && !buzz(current)) {
             (void)bsp_motor_set(false);
             motor = false;

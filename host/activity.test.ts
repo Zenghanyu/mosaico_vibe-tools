@@ -118,7 +118,7 @@ test('resumed sessions publish their persisted in-progress todo before the first
 test('only safe task labels fit on the display and never shorten the question', () => {
   expect(formatFlowLabel('编译固件')).toBe('编译固件');
   expect(formatFlowLabel('ESP：排查摄像头')).toBe('ESP：排查摄像头');
-  expect(formatFlowLabel('题'.repeat(20))).toBe('题'.repeat(18));
+  expect(formatFlowLabel('题'.repeat(40))).toBe('题'.repeat(37));
   for (const raw of ['/tmp/private', 'x\\ny', 'API_KEY=abc', '#36adb1', 'ghp_123456789012345678901234']) {
     expect(formatFlowLabel(raw)).toBeUndefined();
   }

@@ -22,6 +22,8 @@ int device_put(reply_device_t *dev, const char *body, size_t len);
 int device_read(reply_device_t *dev, const char *id, bool remove, int *index);
 int device_activity(reply_device_t *dev, const char *body, size_t len);
 int device_surface(char *out, size_t capacity);
+/* Caller holds the display lock and has authorized the current question. */
+int device_scroll_question(bool down);
 bool device_capture_allowed(void); /* LVGL lock must be held */
 esp_err_t reply_screen_start(void);
 esp_err_t reply_rpc_start(reply_device_t *dev);

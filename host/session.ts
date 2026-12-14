@@ -17,7 +17,7 @@ export function formatFlowLabel(source?: string): string | undefined {
   let name = '', bytes = 0;
   for (const c of safe) {
     bytes += Buffer.byteLength(c);
-    if (bytes > 56) break;
+    if (bytes > 112) break;
     name += c;
   }
   if (!/[\p{L}\p{N}]/u.test(name)) return;

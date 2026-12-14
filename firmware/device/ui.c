@@ -118,10 +118,10 @@ static void choose(lv_event_t *e)
 typedef enum { IDLE, WORK, ASK, DONE, COMPLETE, WIFI } scene_t;
 static scene_t scene;
 enum { INK = 0x493c38, MUTED = 0x645e54, AMBER = 0x975125, WIDTH = 416,
-       TAP_MS = 650, LATE_MS = 10000, PAGE_MS = 2000, TOPIC_PREVIEW_CHARS = 12 };
+       TAP_MS = 650, LATE_MS = 10000, PAGE_MS = 2000, TOPIC_PREVIEW_CHARS = 24 };
 static const lv_font_t *const small = &lv_font_source_han_sans_sc_16_cjk;
 static lv_obj_t *heading, *count_label, *expiry_label;
-static lv_obj_t *work_topic;
+static lv_obj_t *work_topic, *question_viewport;
 static bool shown_late;
 static lv_obj_t *work_cat;
 static int work_pose;
@@ -147,6 +147,17 @@ static lv_obj_t *line(lv_obj_t *parent, const char *s, int x, int y, int w, cons
     lv_obj_set_size(o, w, font->line_height);
     lv_obj_set_pos(o, x, y);
     lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_DOTS);
+    return o;
+}
+/* The work and completion topic previews span two balanced lines, doubling
+ * the visible text without shrinking the body font. */
+static lv_obj_t *topic_line(lv_obj_t *parent, int y)
+{
+    lv_obj_t *o = label(parent, "");
+    lv_obj_set_style_text_font(o, body_font, 0);
+    lv_obj_set_size(o, WIDTH, body_font->line_height * 2);
+    lv_obj_set_pos(o, 32, y);
+    lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_CENTER, 0);
     return o;
 }
 static lv_obj_t *cat(lv_obj_t *parent, int pose, int size)
@@ -238,8 +249,7 @@ static void draw_workers(lv_obj_t *screen)
     work_pose = CAT_WORK;
     work_cat = cat(screen, work_pose, 216);
     lv_obj_align(work_cat, LV_ALIGN_CENTER, 0, -20);
-    work_topic = line(screen, "", 32, 348, WIDTH, body_font);
-    lv_obj_set_style_text_align(work_topic, LV_TEXT_ALIGN_CENTER, 0);
+    work_topic = topic_line(screen, 348);
 }
 static void set_topic_preview(lv_obj_t *label, const char *wire_label)
 {
@@ -248,12 +258,25 @@ static void set_topic_preview(lv_obj_t *label, const char *wire_label)
         lv_label_set_text_static(label, fallback_topic);
         return;
     }
-    const char *topic = wire_label + marker_bytes, *end = topic;
-    for (unsigned i = 0; i < TOPIC_PREVIEW_CHARS && *end; ++i) reply_next_char(&end);
-    char preview[FLOW_LABEL_BYTES + sizeof("...")];
-    memcpy(preview, topic, end-topic);
-    strcpy(preview + (end-topic), *end ? "..." : "");
-    lv_label_set_text(label, displayable(preview) ? preview : fallback_topic);
+    const char *topic = wire_label + marker_bytes, *at = topic;
+    char preview[FLOW_LABEL_BYTES + sizeof("...") + 4];
+    char *out = preview;
+    for (unsigned i = 0; i < TOPIC_PREVIEW_CHARS && *at; ++i) {
+        if (i == TOPIC_PREVIEW_CHARS / 2) *out++ = '\n';
+        const char *next = at;
+        uint32_t cp = reply_next_char(&next);
+        lv_font_glyph_dsc_t g;
+        if (!lv_font_get_glyph_dsc(body_font, &g, cp, 0) || g.is_placeholder) {
+            lv_label_set_text_static(label, fallback_topic);
+            return;
+        }
+        memcpy(out, at, next - at);
+        out += next - at;
+        at = next;
+    }
+    if (*at) { *out++ = '.'; *out++ = '.'; *out++ = '.'; }
+    *out = 0;
+    lv_label_set_text(label, preview);
 }
 
 static void update_workers(const activity_t *a, uint64_t now, bool first)
@@ -284,6 +307,21 @@ static bool fits(const char *s, int width)
     lv_text_get_size(&size, s, body_font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     return size.x <= width && size.y <= body_font->line_height;
 }
+
+int device_scroll_question(bool down)
+{
+    lv_obj_t *body = question_viewport;
+    if (!body) return -1;
+    lv_obj_update_layout(body);
+    int y = lv_obj_get_scroll_y(body);
+    if (lv_indev_get_state(bsp_display_get_input_dev()) == LV_INDEV_STATE_PRESSED) return LV_MAX(0, y);
+    int end = LV_MAX(0, y + lv_obj_get_scroll_bottom(body));
+    int step = lv_obj_get_content_height(body) * 2 / 3;
+    int next = LV_CLAMP(0, y + (down ? step : -step), end);
+    if (next != y) lv_obj_scroll_to_y(body, next, LV_ANIM_OFF);
+    return next;
+}
+
 static void draw_prompt(lv_obj_t *screen, lv_obj_t *header, reply_device_t *d, bool pending)
 {
     const reply_prompt_t *p = &d->state.prompt;
@@ -326,9 +364,11 @@ static void draw_prompt(lv_obj_t *screen, lv_obj_t *header, reply_device_t *d, b
         update_camera_label();
     }
 #endif
-    /* Only this viewport scrolls, and only by native touch. Generation changes
-     * replace it; queue, heartbeat and consent updates never move its buttons. */
+    /* Only this viewport scrolls: native touch plus the palm-scroll gesture.
+     * Generation changes replace it; queue, heartbeat and consent updates
+     * never move its buttons. */
     lv_obj_t *body = box(screen, 32, 91, WIDTH, bottom-91);
+    if (pending) question_viewport = body;
     lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_scroll_dir(body, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_AUTO);
@@ -371,7 +411,7 @@ static void draw(reply_device_t *d)
     lv_indev_t *touch = bsp_display_get_input_dev();
     if (lv_indev_get_state(touch) == LV_INDEV_STATE_PRESSED) lv_indev_wait_release(touch);
     lv_obj_clean(screen);
-    count_label = expiry_label = NULL;
+    count_label = expiry_label = question_viewport = NULL;
 #if CONFIG_OMP_PRIVATE_CAMERA
     camera_label = NULL;
 #endif
@@ -404,9 +444,8 @@ static void draw(reply_device_t *d)
         tool_button(screen, "Back", toggle_setup, d, 174, 408, 132);
     } else if (scene == COMPLETE) {
         lv_obj_align(cat(screen, CAT_IDLE, 252), LV_ALIGN_CENTER, 0, -20);
-        lv_obj_t *topic = line(screen, "", 32, 348, WIDTH, body_font);
+        lv_obj_t *topic = topic_line(screen, 348);
         set_topic_preview(topic, d->activity.completions[0].label);
-        lv_obj_set_style_text_align(topic, LV_TEXT_ALIGN_CENTER, 0);
     } else {
         page_since = reply_now_ms();
         if (scene == WORK) {

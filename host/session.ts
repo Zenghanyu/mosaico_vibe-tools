@@ -7,6 +7,7 @@ let label: string | undefined;
 
 // Wire envelope only: removing it on the board also fixes already-open OMP sessions.
 const topicMarker = 'ESP：';
+const topicBytes = 112 - Buffer.byteLength(topicMarker); // FLOW_LABEL_BYTES includes the marker.
 const fallback = '处理任务';
 
 export function formatFlowLabel(source?: string): string | undefined {
@@ -17,7 +18,7 @@ export function formatFlowLabel(source?: string): string | undefined {
   let name = '', bytes = 0;
   for (const c of safe) {
     bytes += Buffer.byteLength(c);
-    if (bytes > 112) break;
+    if (bytes > topicBytes) break;
     name += c;
   }
   if (!/[\p{L}\p{N}]/u.test(name)) return;

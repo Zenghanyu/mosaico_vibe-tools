@@ -118,7 +118,14 @@ test('resumed sessions publish their persisted in-progress todo before the first
 test('only safe task labels fit on the display and never shorten the question', () => {
   expect(formatFlowLabel('编译固件')).toBe('编译固件');
   expect(formatFlowLabel('ESP：排查摄像头')).toBe('ESP：排查摄像头');
-  expect(formatFlowLabel('题'.repeat(40))).toBe('题'.repeat(37));
+  expect(formatFlowLabel('题'.repeat(40))).toBe('题'.repeat(35));
+  for (const [source, bytes] of [['题'.repeat(36), 111], ['题'.repeat(35) + 'AB', 112]] as const) {
+    setFlowTopic(source);
+    for (const state of ['working', 'idle', 'done'] as const) {
+      const label = activityPayload(state).split(' ' + state + ' ')[1]!;
+      expect(Buffer.byteLength(label)).toBe(bytes);
+    }
+  }
   for (const raw of ['/tmp/private', 'x\\ny', 'API_KEY=abc', '#36adb1', 'ghp_123456789012345678901234']) {
     expect(formatFlowLabel(raw)).toBeUndefined();
   }
